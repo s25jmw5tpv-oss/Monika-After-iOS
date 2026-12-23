@@ -19,16 +19,22 @@ workflows:
         script: |
           #!/bin/bash
           set -euo pipefail
-          trap 'echo "ERROR at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
+          set -o errtrace
+          trap 'echo "FAILED line=${LINENO} status=$? cmd=${BASH_COMMAND}" >&2' ERR
 
           sha=$(tr -d '[:space:]' < mas.lock)
+          echo "MAS sha: $sha"
+
+          rm -rf mas stockfish renpy xcode build Payload MonikaAfterStory-unsigned.ipa
 
           git init -q mas
           git -C mas fetch -q --depth 1 https://github.com/Monika-After-Story/MonikaModDev.git "$sha"
           git -C mas checkout -q FETCH_HEAD
 
           git clone -q --depth 1 --branch sf_8 https://github.com/official-stockfish/Stockfish.git stockfish
-          test "$(git -C stockfish rev-parse HEAD)" = "$STOCKFISH_COMMIT"
+          sf_head=$(git -C stockfish rev-parse HEAD)
+          echo "Stockfish HEAD: $sf_head (expected $STOCKFISH_COMMIT)"
+          test "$sf_head" = "$STOCKFISH_COMMIT"
 
           mkdir -p "$HOME/renpy-dl"
           base="https://www.renpy.org/dl/$RENPY_VERSION"
@@ -62,6 +68,7 @@ workflows:
             cp ios/launch-black.png "$f"
             n=$((n+1))
           done < <(find xcode -name "LaunchImage-*.png")
+          echo "Patched LaunchImage files: $n"
           test "$n" -gt 0
 
           sb=$(find xcode -name "Launch Screen.storyboard" | head -1)
@@ -69,6 +76,7 @@ workflows:
           perl -pi -e 's|<color key="backgroundColor"[^>]*/>|<color key="backgroundColor" red="0" green="0" blue="0" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>|' "$sb"
 
           lib=$(ls xcode/prebuilt/release | sed -n 's/^lib\(python[0-9.]*\)\.a$/\1/p' | head -1)
+          echo "Ren'Py python lib: ${lib:-<none>}"
           test -n "$lib"
           sed -i '' -E "s/-lpython[0-9.]+/-l$lib/g" xcode/*.xcodeproj/project.pbxproj
 
@@ -85,6 +93,7 @@ workflows:
 
           proj=$(ls -d xcode/*.xcodeproj | head -1)
           scheme=$(xcodebuild -list -json -project "$proj" | python3 -c 'import json,sys; print(json.load(sys.stdin)["project"]["schemes"][0])')
+          echo "Building project=$proj scheme=$scheme"
 
           perl -pi -e 's/IPHONEOS_DEPLOYMENT_TARGET = [^;]+;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' xcode/*.xcodeproj/project.pbxproj
           xcodebuild -project "$proj" -scheme "$scheme" \
@@ -138,7 +147,6 @@ workflows:
             exit 1
           fi
 
-          rm -rf Payload MonikaAfterStory-unsigned.ipa
           mkdir -p Payload
           cp -R "$app" Payload/
           zip -qry MonikaAfterStory-unsigned.ipa Payload
