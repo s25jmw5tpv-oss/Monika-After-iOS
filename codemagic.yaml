@@ -45,8 +45,10 @@ workflows:
 
           cp ios/icon.png "$MAS_PROJECT/ios-icon.png"
 
+          chmod +x renpy/renpy.sh
           renpy/renpy.sh renpy/launcher ios_create "$PWD/$MAS_PROJECT" "$PWD/xcode"
 
+          chmod +x ios/stockfish/build.sh
           CXX="xcrun -sdk iphoneos clang++" AR="xcrun -sdk iphoneos ar" \
             CXXFLAGS="-arch arm64 -miphoneos-version-min=13.0 -w" \
             ios/stockfish/build.sh stockfish/src xcode/prebuilt/release/libmasstockfish.a
@@ -69,11 +71,16 @@ workflows:
           test -n "$lib"
           sed -i '' -E "s/-lpython[0-9.]+/-l$lib/g" xcode/*.xcodeproj/project.pbxproj
 
-          plist=xcode/Info.plist
-          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$plist"
-          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$plist"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Monika After iOS" "$plist"
-          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Monika uses your Wi-Fi to sync with Monika After Story on your PC." "$plist"
+          plist="xcode/Info.plist"
+          set_plist() {
+            local key="$1" type="$2" val="$3"
+            /usr/libexec/PlistBuddy -c "Set :$key $val" "$plist" 2>/dev/null || \
+              /usr/libexec/PlistBuddy -c "Add :$key $type $val" "$plist"
+          }
+          set_plist "UIFileSharingEnabled" "bool" "true"
+          set_plist "LSSupportsOpeningDocumentsInPlace" "bool" "true"
+          set_plist "CFBundleDisplayName" "string" "Monika After iOS"
+          set_plist "NSLocalNetworkUsageDescription" "string" "Monika uses your Wi-Fi to sync with Monika After Story on your PC."
 
           proj=$(ls -d xcode/*.xcodeproj | head -1)
           scheme=$(xcodebuild -list -json -project "$proj" | python3 -c 'import json,sys; print(json.load(sys.stdin)["project"]["schemes"][0])')
@@ -126,6 +133,7 @@ workflows:
             exit 1
           fi
 
+          rm -rf Payload MonikaAfterStory-unsigned.ipa
           mkdir -p Payload
           cp -R "$app" Payload/
           zip -qry MonikaAfterStory-unsigned.ipa Payload
