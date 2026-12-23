@@ -1,8 +1,10 @@
+```yaml
 workflows:
   monika-after-ios:
     name: Build Monika After iOS
     instance_type: mac_mini_m2
     max_build_duration: 120
+
     environment:
       xcode: latest
       vars:
@@ -14,9 +16,8 @@ workflows:
         STOCKFISH_COMMIT: "369eff437cc081eb4b8ab5f519cf3f86b79e87d0"
 
     scripts:
-      - name: Download dependencies and build IPA
+      - name: Fetch Monika After Story
         script: |
-          #!/bin/bash
           set -euo pipefail
 
           sha=$(tr -d '[:space:]' < mas.lock)
@@ -25,8 +26,16 @@ workflows:
           git -C mas fetch -q --depth 1 https://github.com/Monika-After-Story/MonikaModDev.git "$sha"
           git -C mas checkout -q FETCH_HEAD
 
+      - name: Fetch Stockfish
+        script: |
+          set -euo pipefail
+
           git clone -q --depth 1 --branch sf_8 https://github.com/official-stockfish/Stockfish.git stockfish
           test "$(git -C stockfish rev-parse HEAD)" = "$STOCKFISH_COMMIT"
+
+      - name: Download RenPy
+        script: |
+          set -euo pipefail
 
           mkdir -p ~/renpy-dl
 
@@ -41,11 +50,26 @@ workflows:
           mv "renpy-$RENPY_VERSION-sdk" renpy
           unzip -q "$ios" -d renpy
 
+      - name: Prepare Monika After Story
+        script: |
+          set -euo pipefail
+
           python3 tools/prepare.py --mas "$MAS_PROJECT" --renpy renpy
 
+      - name: Add app icon
+        script: |
+          set -euo pipefail
           cp ios/icon.png "$MAS_PROJECT/ios-icon.png"
 
+      - name: Create Xcode project
+        script: |
+          set -euo pipefail
+
           renpy/renpy.sh renpy/launcher ios_create "$PWD/$MAS_PROJECT" "$PWD/xcode"
+
+      - name: Build Stockfish
+        script: |
+          set -euo pipefail
 
           CXX="xcrun -sdk iphoneos clang++" AR="xcrun -sdk iphoneos ar" \
           CXXFLAGS="-arch arm64 -miphoneos-version-min=13.0 -w" \
@@ -53,7 +77,12 @@ workflows:
 
           perl -0pi -e 's/("-lrenpython",\n)(\s*)/$1$2"-Wl,-force_load,\$(SRCROOT)\/prebuilt\/release\/libmasstockfish.a",\n$2"-lc++",\n$2/g' xcode/*.xcodeproj/project.pbxproj
 
-          grep -q "libmasstockfish.a" xcode/*.xcodeproj/project.pbxproj
+          n=$(grep -c "libmasstockfish.a" xcode/*.xcodeproj/project.pbxproj)
+          test "$n" -gt 0
+
+      - name: Set black launch screen
+        script: |
+          set -euo pipefail
 
           n=0
           while IFS= read -r f; do
@@ -68,10 +97,19 @@ workflows:
 
           perl -pi -e 's|<color key="backgroundColor"[^>]*/>|<color key="backgroundColor" red="0" green="0" blue="0" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>|' "$sb"
 
+      - name: Link Python library
+        script: |
+          set -euo pipefail
+
           lib=$(ls xcode/prebuilt/release | sed -n 's/^lib\(python[0-9.]*\)\.a$/\1/p' | head -1)
+
           test -n "$lib"
 
           sed -i '' -E "s/-lpython[0-9.]+/-l$lib/g" xcode/*.xcodeproj/project.pbxproj
+
+      - name: Configure app permissions and files
+        script: |
+          set -euo pipefail
 
           plist=xcode/Info.plist
 
@@ -80,12 +118,13 @@ workflows:
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Monika After iOS" "$plist"
           /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Monika uses your Wi-Fi to sync with Monika After Story on your PC." "$plist"
 
+      - name: Build iOS app
+        script: |
+          set -euo pipefail
+
           proj=$(ls -d xcode/*.xcodeproj | head -1)
 
           scheme=$(xcodebuild -list -json -project "$proj" | python3 -c 'import json,sys; print(json.load(sys.stdin)["project"]["schemes"][0])')
-
-          # Fix the minimum iOS deployment target
-          perl -pi -e 's/IPHONEOS_DEPLOYMENT_TARGET = [^;]+;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' xcode/*.xcodeproj/project.pbxproj
 
           xcodebuild -project "$proj" -scheme "$scheme" \
             -configuration Release \
@@ -95,9 +134,50 @@ workflows:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
 
+      - name: Verify and package IPA
+        script: |
+          set -euo pipefail
+
           app=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
 
           test -n "$app"
+
+          base="$app/base"
+
+          check() {
+            if eval "$1"; then
+              echo "PASS: $2"
+            else
+              echo "FAILED: $2"
+              bad=1
+            fi
+          }
+
+          bad=0
+
+          check '[ -f "$base/game/script-ch30.rpyc" ]' "MAS scripts compiled"
+          check '[ -f "$base/game/00ios.rpyc" ] && [ -f "$base/game/zzzz_ios_last.rpyc" ]' "iOS startup layer included"
+          check '[ -f "$base/game/script_version.txt" ]' "Compatibility mode included"
+          check 'grep -q "Monika After Story iOS" "$base/main.py"' "RenPy Documents patch included"
+          check 'grep -rq "/Documents/game" "$base/renpy"' "Documents game support included"
+          check '[ -z "$(find "$base/game" -name "*.rpy")" ]' "No source scripts included"
+          check '[ -z "$(find "$base/game" \( -name "stockfish*" -o -name "*.exe" -o -name "*.dll" \))" ]' "No desktop binaries included"
+          check '[ -z "$(find "$base/game" -name "*.rpa")" ]' "No DDLC archives bundled"
+          check '/usr/libexec/PlistBuddy -c "Print :UIFileSharingEnabled" "$app/Info.plist" | grep -q true' "Files app sharing enabled"
+
+          exe="$app/$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Info.plist")"
+
+          check 'nm -gU "$exe" | grep -q " _mas_sf_open$"' "Chess engine linked"
+          check '[ -f "$base/game/00ioschess.rpyc" ]' "Chess adapter included"
+          check '[ -f "$base/game/00iosleave.rpyc" ]' "Leaving app handler included"
+          check '[ -f "$base/game/00iostouch.rpyc" ]' "Touch support included"
+          check 'grep -rq "_mas_ios_override" "$base/renpy"' "Documents override included"
+          check '/usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "$app/Info.plist"' "Local network permission configured"
+
+          if [ "$bad" != 0 ]; then
+            echo "IPA verification failed."
+            exit 1
+          fi
 
           mkdir -p Payload
           cp -R "$app" Payload/
@@ -108,3 +188,4 @@ workflows:
 
     artifacts:
       - MonikaAfterStory-unsigned.ipa
+```
