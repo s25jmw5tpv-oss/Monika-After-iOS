@@ -78,6 +78,7 @@ workflows:
           proj=$(ls -d xcode/*.xcodeproj | head -1)
           scheme=$(xcodebuild -list -json -project "$proj" | python3 -c 'import json,sys; print(json.load(sys.stdin)["project"]["schemes"][0])')
 
+          perl -pi -e 's/IPHONEOS_DEPLOYMENT_TARGET = [^;]+;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' xcode/*.xcodeproj/project.pbxproj
           xcodebuild -project "$proj" -scheme "$scheme" \
             -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
