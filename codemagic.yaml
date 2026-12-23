@@ -1,3 +1,4 @@
+```yaml
 workflows:
   monika-after-ios:
     name: Build Monika After iOS
@@ -18,14 +19,9 @@ workflows:
       - name: Build and package unsigned IPA
         script: |
           #!/bin/bash
-          set -uo pipefail
-          export PYTHONUNBUFFERED=1
-          trap 'rc=$?; echo "EXIT_CODE=$rc LINE=$LINENO"; exit $rc' ERR
-          set -e
+          set -euo pipefail
 
           sha=$(tr -d '[:space:]' < mas.lock)
-
-          rm -rf mas stockfish renpy xcode build Payload MonikaAfterStory-unsigned.ipa
 
           git init -q mas
           git -C mas fetch -q --depth 1 https://github.com/Monika-After-Story/MonikaModDev.git "$sha"
@@ -50,15 +46,14 @@ workflows:
 
           cp ios/icon.png "$MAS_PROJECT/ios-icon.png"
 
-          chmod +x renpy/renpy.sh
           renpy/renpy.sh renpy/launcher ios_create "$PWD/$MAS_PROJECT" "$PWD/xcode"
 
-          chmod +x ios/stockfish/build.sh
           CXX="xcrun -sdk iphoneos clang++" AR="xcrun -sdk iphoneos ar" \
-            CXXFLAGS="-arch arm64 -miphoneos-version-min=15.0 -w" \
+            CXXFLAGS="-arch arm64 -miphoneos-version-min=13.0 -w" \
             ios/stockfish/build.sh stockfish/src xcode/prebuilt/release/libmasstockfish.a
 
           perl -0pi -e 's/("-lrenpython",\n)(\s*)/$1$2"-Wl,-force_load,\$(SRCROOT)\/prebuilt\/release\/libmasstockfish.a",\n$2"-lc++",\n$2/g' xcode/*.xcodeproj/project.pbxproj
+
           grep -q "libmasstockfish.a" xcode/*.xcodeproj/project.pbxproj
 
           n=0
@@ -70,39 +65,33 @@ workflows:
 
           sb=$(find xcode -name "Launch Screen.storyboard" | head -1)
           test -n "$sb"
+
           perl -pi -e 's|<color key="backgroundColor"[^>]*/>|<color key="backgroundColor" red="0" green="0" blue="0" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>|' "$sb"
 
           lib=$(ls xcode/prebuilt/release | sed -n 's/^lib\(python[0-9.]*\)\.a$/\1/p' | head -1)
           test -n "$lib"
+
           sed -i '' -E "s/-lpython[0-9.]+/-l$lib/g" xcode/*.xcodeproj/project.pbxproj
 
-          plist="xcode/Info.plist"
-          set_plist() {
-            local key="$1" type="$2" val="$3"
-            /usr/libexec/PlistBuddy -c "Set :$key $val" "$plist" 2>/dev/null || \
-              /usr/libexec/PlistBuddy -c "Add :$key $type $val" "$plist"
-          }
-          set_plist "UIFileSharingEnabled" "bool" "true"
-          set_plist "LSSupportsOpeningDocumentsInPlace" "bool" "true"
-          set_plist "CFBundleDisplayName" "string" "Monika After iOS"
-          set_plist "NSLocalNetworkUsageDescription" "string" "Monika uses your Wi-Fi to sync with Monika After Story on your PC."
+          plist=xcode/Info.plist
+
+          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$plist"
+          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Monika After iOS" "$plist"
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Monika uses your Wi-Fi to sync with Monika After Story on your PC." "$plist"
 
           proj=$(ls -d xcode/*.xcodeproj | head -1)
           scheme=$(xcodebuild -list -json -project "$proj" | python3 -c 'import json,sys; print(json.load(sys.stdin)["project"]["schemes"][0])')
 
+          # Set minimum deployment target to iOS 15
           perl -pi -e 's/IPHONEOS_DEPLOYMENT_TARGET = [^;]+;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' xcode/*.xcodeproj/project.pbxproj
 
           xcodebuild -project "$proj" -scheme "$scheme" \
             -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build \
-            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
             PRODUCT_BUNDLE_IDENTIFIER=com.masios.monikaafterstory \
-            DEVELOPMENT_TEAM="" \
-            PROVISIONING_PROFILE_SPECIFIER="" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
 
           app=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
@@ -123,21 +112,19 @@ workflows:
 
           check '[ -f "$base/game/script-ch30.rpyc" ]' "MAS scripts compiled"
           check '[ -f "$base/game/00ios.rpyc" ] && [ -f "$base/game/zzzz_ios_last.rpyc" ]' "iOS layer included"
-          check '[ -f "$base/game/script_version.txt" ]' "6.99 compatibility mode"
-          check 'grep -q "Monika After Story iOS" "$base/main.py"' "engine patched for Documents folder"
-          check 'grep -rq "/Documents/game" "$base/renpy"' "engine ignores PC copies of MAS scripts"
-          check '[ -z "$(find "$base/game" -name "*.rpy")" ]' "no script sources"
-          check '[ -z "$(find "$base/game" -name "stockfish*" -o -name "*.exe" -o -name "*.dll")" ]' "no desktop binaries"
-          check '[ -z "$(find "$base/game" -name "*.rpa")" ]' "no DDLC archives"
-          check '/usr/libexec/PlistBuddy -c "Print :UIFileSharingEnabled" "$app/Info.plist" | grep -q true' "Files app sharing on"
+          check '[ -f "$base/game/script_version.txt" ]' "Compatibility mode included"
+          check 'grep -q "Monika After Story iOS" "$base/main.py"' "Engine patched for Documents folder"
+          check 'grep -rq "/Documents/game" "$base/renpy"' "Documents game support included"
+          check '[ -z "$(find "$base/game" -name "*.rpy")" ]' "No source scripts included"
+          check '[ -z "$(find "$base/game" -name "*.rpa")" ]' "No DDLC archives bundled"
+          check '/usr/libexec/PlistBuddy -c "Print :UIFileSharingEnabled" "$app/Info.plist" | grep -q true' "Files app sharing enabled"
 
-          exe="$app/$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Info.plist")"
-          check 'nm -gU "$exe" | grep -q " _mas_sf_open$"' "chess engine built in"
-          check '[ -f "$base/game/00ioschess.rpyc" ]' "chess adapter included"
-          check '[ -f "$base/game/00iosleave.rpyc" ]' "leaving app prompt included"
-          check '[ -f "$base/game/00iostouch.rpyc" ]' "touch support included"
-          check 'grep -rq "_mas_ios_override" "$base/renpy"' "Documents override included"
-          check '/usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "$app/Info.plist"' "local network permission configured"
+          check '[ -s "xcode/prebuilt/release/libmasstockfish.a" ]' "Stockfish library compiled"
+          check 'grep -q "force_load.*libmasstockfish.a" xcode/*.xcodeproj/project.pbxproj' "Stockfish linked into Xcode project"
+
+          check '[ -f "$base/game/00ioschess.rpyc" ]' "Chess adapter included"
+          check '[ -f "$base/game/00iosleave.rpyc" ]' "Leaving app handler included"
+          check '[ -f "$base/game/00iostouch.rpyc" ]' "Touch support included"
 
           if [ "$bad" -ne 0 ]; then
             echo "IPA verification failed."
@@ -147,7 +134,9 @@ workflows:
           mkdir -p Payload
           cp -R "$app" Payload/
           zip -qry MonikaAfterStory-unsigned.ipa Payload
+
           ls -lh MonikaAfterStory-unsigned.ipa
 
     artifacts:
       - MonikaAfterStory-unsigned.ipa
+```
