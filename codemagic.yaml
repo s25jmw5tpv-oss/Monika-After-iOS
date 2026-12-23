@@ -139,4 +139,4 @@ workflows:
 
     artifacts:
       - MonikaAfterStory-unsigned.ipa
-```
+
