@@ -1,4 +1,4 @@
-yaml
+
 workflows:
   monika-after-ios:
     name: Build Monika After iOS
