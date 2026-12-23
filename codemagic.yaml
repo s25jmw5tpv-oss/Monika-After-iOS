@@ -19,6 +19,7 @@ workflows:
         script: |
           #!/bin/bash
           set -euo pipefail
+          trap 'echo "ERROR at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 
           sha=$(tr -d '[:space:]' < mas.lock)
 
@@ -91,7 +92,11 @@ workflows:
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             PRODUCT_BUNDLE_IDENTIFIER=com.masios.monikaafterstory \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
             build
 
           app=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
